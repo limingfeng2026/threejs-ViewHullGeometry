@@ -1,0 +1,27 @@
+{
+	"name": "three-view-hull",
+	"version": "0.1.0",
+	"description": "Build a closed three.js geometry from three orthographic silhouettes (front / side / top).",
+	"type": "module",
+	"main": "./src/ViewHullGeometry.js",
+	"exports": {
+		".": "./src/ViewHullGeometry.js"
+	},
+	"files": [
+		"src",
+		"README.md"
+	],
+	"peerDependencies": {
+		"three": "^0.187.0"
+	},
+	"scripts": {
+		"test": "node --test test/hull.test.js"
+	},
+	"license": "MIT",
+	"dependencies": {
+		"@napi-rs/canvas": "^1.2.1"
+	},
+	"devDependencies": {
+		"esbuild": "^0.28.2"
+	}
+}
