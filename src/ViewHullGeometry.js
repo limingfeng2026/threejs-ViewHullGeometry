@@ -104,7 +104,44 @@ function signedField(mask) {
 		const v = Math.min(m[i] ? insideD[i] : outsideD[i], 4096);
 		f[i] = m[i] ? v : -v;
 	}
-	return { f, w, h };
+	// The EDT measures to the nearest pixel centre, so its level sets ripple once per pixel.
+	// A light separable blur removes that lattice noise; without it vertical walls come out corrugated.
+	return { f: blur(f, w, h, 0.9), w, h };
+}
+
+function blur(src, w, h, sigma) {
+	const r = Math.max(1, Math.round(sigma * 2.5));
+	const k = [];
+	let sum = 0;
+	for (let i = -r; i <= r; i++) {
+		const v = Math.exp(-(i * i) / (2 * sigma * sigma));
+		k.push(v);
+		sum += v;
+	}
+	for (let i = 0; i < k.length; i++) k[i] /= sum;
+	const tmp = new Float32Array(w * h);
+	const out = new Float32Array(w * h);
+	for (let y = 0; y < h; y++) {
+		for (let x = 0; x < w; x++) {
+			let acc = 0;
+			for (let i = -r; i <= r; i++) {
+				const xx = Math.min(w - 1, Math.max(0, x + i));
+				acc += src[y * w + xx] * k[i + r];
+			}
+			tmp[y * w + x] = acc;
+		}
+	}
+	for (let y = 0; y < h; y++) {
+		for (let x = 0; x < w; x++) {
+			let acc = 0;
+			for (let i = -r; i <= r; i++) {
+				const yy = Math.min(h - 1, Math.max(0, y + i));
+				acc += tmp[yy * w + x] * k[i + r];
+			}
+			out[y * w + x] = acc;
+		}
+	}
+	return out;
 }
 
 // Bilinear sample of a 2D field at normalized coordinates u,v in 0..1.
@@ -220,6 +257,41 @@ function signedVolume(pos, tris) {
 	return v / 6;
 }
 
+// Trilinear sample of the voxel field, in grid coordinates.
+function sample3D(F, n, x, y, z) {
+	const cx = Math.min(n - 1.001, Math.max(0, x)), cy = Math.min(n - 1.001, Math.max(0, y)), cz = Math.min(n - 1.001, Math.max(0, z));
+	const i0 = cx | 0, j0 = cy | 0, k0 = cz | 0;
+	const tx = cx - i0, ty = cy - j0, tz = cz - k0;
+	const at = (i, j, k) => F[(k * n + j) * n + i];
+	const c00 = at(i0, j0, k0) * (1 - tx) + at(i0 + 1, j0, k0) * tx;
+	const c10 = at(i0, j0 + 1, k0) * (1 - tx) + at(i0 + 1, j0 + 1, k0) * tx;
+	const c01 = at(i0, j0, k0 + 1) * (1 - tx) + at(i0 + 1, j0, k0 + 1) * tx;
+	const c11 = at(i0, j0 + 1, k0 + 1) * (1 - tx) + at(i0 + 1, j0 + 1, k0 + 1) * tx;
+	return (c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz;
+}
+
+// Newton step along the field gradient: pulls every vertex onto the true iso-surface,
+// which erases the blocky rings that voxel sampling leaves on near-vertical walls.
+function projectOntoSurface(pos, F, n, rounds, iso) {
+	const h = 0.75;
+	for (let r = 0; r < rounds; r++) {
+		for (let i = 0; i < pos.length; i += 3) {
+			const x = pos[i], y = pos[i + 1], z = pos[i + 2];
+			const f = sample3D(F, n, x, y, z) - iso;
+			const gx = (sample3D(F, n, x + h, y, z) - sample3D(F, n, x - h, y, z)) / (2 * h);
+			const gy = (sample3D(F, n, x, y + h, z) - sample3D(F, n, x, y - h, z)) / (2 * h);
+			const gz = (sample3D(F, n, x, y, z + h) - sample3D(F, n, x, y, z - h)) / (2 * h);
+			const g2 = gx * gx + gy * gy + gz * gz;
+			if (g2 < 1e-8) continue;
+			const k = (f / g2) * 0.8;
+			pos[i] -= gx * k;
+			pos[i + 1] -= gy * k;
+			pos[i + 2] -= gz * k;
+		}
+	}
+	return pos;
+}
+
 // Taubin λ/μ smoothing: the negative pass cancels the shrinking that plain Laplacian causes,
 // which is what actually removes the voxel stair steps.
 function relax(pos, tris, rounds, lambda = 0.5, mu = -0.53) {
@@ -298,6 +370,31 @@ function finish(pos, tris, o) {
 	geo.setAttribute('uv', new BufferAttribute(uv, 2));
 	geo.setIndex(new BufferAttribute(tris, 1));
 	geo.computeVertexNormals();
+	// Averaging the normals over the neighbourhood hides the last of the voxel ripple,
+	// which otherwise shows up as ribs under a tight specular.
+	for (let pass = 0; pass < 2; pass++) {
+		const nAttr = geo.getAttribute('normal');
+		const arr = nAttr.array;
+		const acc = new Float32Array(arr.length);
+		const cnt = new Uint16Array(pos.length / 3);
+		for (let i = 0; i < tris.length; i += 3) {
+			for (let e = 0; e < 3; e++) {
+				const a = tris[i + e], b = tris[i + (e + 1) % 3];
+				for (let k = 0; k < 3; k++) {
+					acc[a * 3 + k] += arr[b * 3 + k];
+					acc[b * 3 + k] += arr[a * 3 + k];
+				}
+				cnt[a]++; cnt[b]++;
+			}
+		}
+		for (let i = 0; i < cnt.length; i++) {
+			if (!cnt[i]) continue;
+			for (let k = 0; k < 3; k++) arr[i * 3 + k] = arr[i * 3 + k] * 0.5 + (acc[i * 3 + k] / cnt[i]) * 0.5;
+			const l = Math.hypot(arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]) || 1;
+			arr[i * 3] /= l; arr[i * 3 + 1] /= l; arr[i * 3 + 2] /= l;
+		}
+		nAttr.needsUpdate = true;
+	}
 	geo.userData = {
 		vertices: pos.length / 3,
 		triangles: tris.length / 3,
@@ -344,7 +441,7 @@ export class ViewHullGeometry extends BufferGeometry {
 			this.userData = { vertices: 0, triangles: 0, empty: true };
 			return;
 		}
-		const pos = relax(verts.slice(), tris, o.smooth);
+		const pos = projectOntoSurface(relax(verts.slice(), tris, o.smooth), F, n, 2, o.iso);
 		if (signedVolume(pos, tris) < 0) {
 			for (let i = 0; i < tris.length; i += 3) {
 				const t = tris[i + 1];
@@ -362,5 +459,5 @@ export class ViewHullGeometry extends BufferGeometry {
 }
 
 export default ViewHullGeometry;
-export { createCanvas, maskOf, signedField, voxelField, surfaceNets, signedVolume };
+export { createCanvas, maskOf, signedField, voxelField, surfaceNets, signedVolume, sample3D, projectOntoSurface };
 export const _v = Vector3;

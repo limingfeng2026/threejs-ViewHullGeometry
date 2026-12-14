@@ -8,7 +8,13 @@ import { ViewHullGeometry } from '../src/ViewHullGeometry.js';
 const W = 1000, H = 720;
 const cvs = { front: createCanvas(256, 256), side: createCanvas(256, 256), top: createCanvas(256, 256) };
 const preset = process.argv[5] || 'housing';
-(preset === 'figure' ? drawFigure : drawHousing)(cvs, 256);
+(preset === 'figure' ? drawFigure : preset === 'sphere' ? ((c) => {
+	for (const k of ['front', 'side', 'top']) {
+		const x = c[k].getContext('2d');
+		x.fillStyle = '#fff'; x.fillRect(0, 0, 256, 256);
+		x.fillStyle = '#111'; x.beginPath(); x.arc(128, 128, 86, 0, 7); x.fill();
+	}
+}) : drawHousing)(cvs, 256);
 const geo = new ViewHullGeometry(cvs, { resolution: Number(process.argv[2] || 112), smooth: Number(process.env.SMOOTH || 2), size: 1.9, shell: Number(process.argv[3] || 0) });
 const pos = geo.getAttribute('position').array;
 const nrm = geo.getAttribute('normal').array;
