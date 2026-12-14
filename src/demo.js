@@ -13,7 +13,13 @@ drawHousing(cvs, SIZE);
 
 // --- three.js scene -------------------------------------------------------
 const host = document.getElementById('view3d');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+let renderer;
+try {
+	renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (err) {
+	host.innerHTML = '<div style="padding:24px;color:#8ba0ba">This browser has no WebGL, so the 3D preview stays empty. The silhouettes on the left still work.</div>';
+	throw err;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, isMobile ? 1.5 : 2));
 renderer.setSize(host.clientWidth, host.clientHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;

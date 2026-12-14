@@ -51,6 +51,11 @@ Result is a `BufferGeometry` with `position`, `normal`, `uv` and an index. The m
 
 ## Demo
 
+Live: <https://limingfeng2026.github.io/threejs-ViewHullGeometry/>
+
+The published `index.html` is a single self-contained file — three.js is bundled in, there is no CDN and no import map, so it also works opened straight from disk or inside an app's webview. `demo.html` is the un-bundled source page and needs `npm run build` (or any dev server that resolves bare specifiers).
+
+
 Open `index.html` over any static server:
 
 ```bash
