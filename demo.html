@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>three-view-hull · engine housing</title>
+<title>three-view-hull · silhouettes to geometry</title>
 <style>
 	:root { color-scheme: dark; }
 	* { box-sizing: border-box; }
@@ -12,6 +12,9 @@
 	aside { padding: 14px; border-right: 1px solid #1c2431; background: #0d1117; overflow-y: auto; }
 	h1 { font-size: 14px; margin: 0 0 2px; letter-spacing: .02em; }
 	.sub { color: #6c7a8d; font-size: 11px; margin-bottom: 14px; }
+	.presets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+	.presets button { margin: 0; padding: 6px; font-size: 12px; }
+	.presets button.on { background: #20456b; border-color: #3f7dbb; color: #eaf3ff; }
 	.views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
 	.view { background: #111823; border: 1px solid #1c2431; border-radius: 8px; padding: 6px; }
 	.view:nth-child(3) { grid-column: 1 / -1; }
@@ -35,6 +38,10 @@
 	<aside>
 		<h1>three-view-hull</h1>
 		<div class="sub">front + side + top silhouette → one closed BufferGeometry</div>
+		<div class="presets">
+			<button data-preset="figure" class="on">Figure</button>
+			<button data-preset="housing">Housing</button>
+		</div>
 		<div class="views">
 			<div class="view"><canvas id="cv-front" width="256" height="256"></canvas><span>front</span></div>
 			<div class="view"><canvas id="cv-side" width="256" height="256"></canvas><span>side</span></div>

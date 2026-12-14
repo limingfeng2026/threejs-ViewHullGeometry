@@ -2,12 +2,14 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { writeFileSync } from 'node:fs';
 import { drawHousing } from '../examples/housing.js';
+import { drawFigure } from '../examples/figure.js';
 import { ViewHullGeometry } from '../src/ViewHullGeometry.js';
 
 const W = 1000, H = 720;
 const cvs = { front: createCanvas(256, 256), side: createCanvas(256, 256), top: createCanvas(256, 256) };
-drawHousing(cvs, 256);
-const geo = new ViewHullGeometry(cvs, { resolution: Number(process.argv[2] || 112), smooth: 2, size: 1.9, shell: Number(process.argv[3] || 0) });
+const preset = process.argv[5] || 'housing';
+(preset === 'figure' ? drawFigure : drawHousing)(cvs, 256);
+const geo = new ViewHullGeometry(cvs, { resolution: Number(process.argv[2] || 112), smooth: Number(process.env.SMOOTH || 2), size: 1.9, shell: Number(process.argv[3] || 0) });
 const pos = geo.getAttribute('position').array;
 const nrm = geo.getAttribute('normal').array;
 const idx = geo.getIndex().array;
@@ -44,6 +46,7 @@ const img = ctx.getImageData(0, 0, W, H);
 const buf = img.data;
 const zbuf = new Float32Array(W * H).fill(Infinity);
 const light = unit([0.55, 0.8, 0.45]);
+const half = unit([light[0] - fwd[0], light[1] - fwd[1], light[2] - fwd[2]]);
 const fill = unit([-0.6, -0.25, -0.5]);
 
 for (let i = 0; i < idx.length; i += 3) {
@@ -51,12 +54,8 @@ for (let i = 0; i < idx.length; i += 3) {
 	const Wp = ids.map(id => [pos[id * 3], pos[id * 3 + 1], pos[id * 3 + 2]]);
 	const P = Wp.map(project);
 	if (P.some(p => !p)) continue;
-	const n = unit([0, 1, 2].map(k => (nrm[ids[0] * 3 + k] + nrm[ids[1] * 3 + k] + nrm[ids[2] * 3 + k]) / 3));
-	const lam = Math.max(0, dot(n, light));
-	const rimL = Math.max(0, dot(n, fill)) * 0.35;
-	const spec = Math.pow(Math.max(0, dot(n, unit([dot(light, right), dot(light, upv), -dot(light, fwd)]))), 26) * 0.6;
-	const shade = 0.16 + lam * 0.78 + rimL + spec;
-	const col = [Math.min(255, 118 * shade + 26), Math.min(255, 142 * shade + 30), Math.min(255, 178 * shade + 44)];
+	// Per-vertex normals, interpolated per pixel: flat shading would show every triangle.
+	const N = ids.map(id => unit([nrm[id * 3], nrm[id * 3 + 1], nrm[id * 3 + 2]]));
 	const minX = Math.max(0, Math.floor(Math.min(P[0][0], P[1][0], P[2][0])));
 	const maxX = Math.min(W - 1, Math.ceil(Math.max(P[0][0], P[1][0], P[2][0])));
 	const minY = Math.max(0, Math.floor(Math.min(P[0][1], P[1][1], P[2][1])));
@@ -76,10 +75,18 @@ for (let i = 0; i < idx.length; i += 3) {
 			const z = w0 * P[0][2] + w1 * P[1][2] + w2 * P[2][2];
 			const o = y * W + x;
 			if (z >= zbuf[o]) continue;
+			const nx = w0 * N[0][0] + w1 * N[1][0] + w2 * N[2][0];
+			const ny = w0 * N[0][1] + w1 * N[1][1] + w2 * N[2][1];
+			const nz = w0 * N[0][2] + w1 * N[1][2] + w2 * N[2][2];
+			const nl = Math.hypot(nx, ny, nz) || 1;
+			const lam = Math.max(0, (nx * light[0] + ny * light[1] + nz * light[2]) / nl);
+			const rimL = Math.max(0, (nx * fill[0] + ny * fill[1] + nz * fill[2]) / nl) * 0.35;
+			const sp = Math.max(0, (nx * half[0] + ny * half[1] + nz * half[2]) / nl);
+			const shade = 0.18 + lam * 0.76 + rimL + Math.pow(sp, 30) * 0.5;
 			zbuf[o] = z;
-			buf[o * 4] = col[0];
-			buf[o * 4 + 1] = col[1];
-			buf[o * 4 + 2] = col[2];
+			buf[o * 4] = Math.min(255, 112 * shade + 28);
+			buf[o * 4 + 1] = Math.min(255, 138 * shade + 34);
+			buf[o * 4 + 2] = Math.min(255, 176 * shade + 50);
 			buf[o * 4 + 3] = 255;
 		}
 	}
@@ -87,6 +94,6 @@ for (let i = 0; i < idx.length; i += 3) {
 ctx.putImageData(img, 0, 0);
 ctx.fillStyle = '#8ba0ba';
 ctx.font = '13px ui-sans-serif, system-ui, sans-serif';
-ctx.fillText(`${geo.userData.triangles.toLocaleString()} triangles · resolution ${geo.userData.resolution} · watertight · surface nets · shell ${process.argv[3] || 0}`, 18, H - 18);
+ctx.fillText(`${geo.userData.triangles.toLocaleString()} triangles · resolution ${geo.userData.resolution} · ${preset} · watertight · shell ${process.argv[3] || 0}`, 18, H - 18);
 writeFileSync(new URL('../preview.png', import.meta.url), canvas.toBuffer('image/png'));
 console.log('preview.png', geo.userData);

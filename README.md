@@ -47,7 +47,7 @@ Result is a `BufferGeometry` with `position`, `normal`, `uv` and an index. The m
 
 - **Can**: casings, brackets, handles, covers, anything whose shape is legible from three orthographic views. Holes along a view axis survive. Topology never breaks — surface nets always produces a closed manifold, even if the silhouettes are sloppy.
 - **Cannot**: recover a hollow that is invisible from all three directions. The visual hull is the *smallest* shape consistent with the views but it over-fills concavities — a groove that only exists inside the part gets filled. Thickness that no silhouette shows is unknowable; use `shell` for those.
-- **Voxel edges**: curved outlines come out slightly stepped. Raise `resolution` or `smooth` to trade triangles for smoothness.
+- **Voxel edges**: curved outlines come out slightly stepped, and where two prisms meet at an angle you get a machined-looking crease. Raise `resolution` or `smooth` to trade triangles for smoothness. This is the cost of a voxel visual hull, not a bug.
 
 ## Demo
 
@@ -62,7 +62,7 @@ Open `index.html` over any static server:
 npx serve .
 ```
 
-It draws a gearbox housing silhouette in each view (you can replace each one with your own image), rebuilds live, exports STL, and has a `section` toggle that cuts the mesh so you can see the `shell` wall.
+It ships two presets: a **figure** (standing mannequin) and a **housing** (gearbox casing). Both draw a silhouette in each view (you can replace each one with your own image), rebuilds live, exports STL, and has a `section` toggle that cuts the mesh so you can see the `shell` wall.
 
 `node scripts/preview.js 112 0.07 1` renders `preview.png` with a tiny software rasteriser — useful on machines without WebGL.
 

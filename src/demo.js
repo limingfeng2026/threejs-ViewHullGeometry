@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ViewHullGeometry } from './ViewHullGeometry.js';
 import { drawHousing } from '../examples/housing.js';
+import { drawFigure } from '../examples/figure.js';
 
 const SIZE = 256;
 // Phones get fewer voxels: same shape, a quarter of the triangles, and it still builds in one frame.
@@ -9,7 +10,19 @@ const isMobile = matchMedia('(pointer: coarse)').matches || innerWidth < 820;
 const cvs = { front: document.getElementById('cv-front'), side: document.getElementById('cv-side'), top: document.getElementById('cv-top') };
 
 
-drawHousing(cvs, SIZE);
+const presets = { housing: drawHousing, figure: drawFigure };
+let preset = 'figure';
+new URLSearchParams(location.search).get('view') === 'housing' && (preset = 'housing');
+presets[preset](cvs, SIZE);
+
+for (const btn of document.querySelectorAll('[data-preset]')) {
+	btn.addEventListener('click', () => {
+		preset = btn.dataset.preset;
+		presets[preset](cvs, SIZE);
+		for (const b of document.querySelectorAll('[data-preset]')) b.classList.toggle('on', b.dataset.preset === preset);
+		queue();
+	});
+}
 
 // --- three.js scene -------------------------------------------------------
 const host = document.getElementById('view3d');

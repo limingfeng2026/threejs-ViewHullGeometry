@@ -43,45 +43,62 @@ function maskOf(src, threshold, invert) {
 	return { m, w, h };
 }
 
-// Two-pass chamfer distance to the region boundary, seeded on the region's own edge pixels.
-function chamfer(region, w, h) {
-	const INF = 1e9;
-	const d = new Float32Array(w * h);
-	const inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h && region[y * w + x];
+// Exact Euclidean distance to the region boundary (Felzenszwalb's separable transform).
+// A chamfer approximation leaves diamond-shaped ripples in the field, which show up as ribs on the mesh.
+function edt1d(f, n, d, v, z) {
+	const INF = 1e20;
+	let k = 0;
+	v[0] = 0;
+	z[0] = -INF;
+	z[1] = INF;
+	for (let q = 1; q < n; q++) {
+		let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+		while (s <= z[k]) {
+			k--;
+			s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+		}
+		k++;
+		v[k] = q;
+		z[k] = s;
+		z[k + 1] = INF;
+	}
+	k = 0;
+	for (let q = 0; q < n; q++) {
+		while (z[k + 1] < q) k++;
+		const dq = q - v[k];
+		d[q] = dq * dq + f[v[k]];
+	}
+}
+
+function edt(region, w, h) {
+	const INF = 1e20;
+	const grid = new Float64Array(w * h);
+	for (let i = 0; i < w * h; i++) grid[i] = region[i] ? 0 : INF;
+	const n = Math.max(w, h);
+	const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
 	for (let y = 0; y < h; y++) {
-		for (let x = 0; x < w; x++) {
-			const i = y * w + x;
-			if (!region[i]) { d[i] = 0; continue; }
-			if (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1)) d[i] = 1;
-			else d[i] = INF;
-		}
+		for (let x = 0; x < w; x++) f[x] = grid[y * w + x];
+		edt1d(f, w, d, v, z);
+		for (let x = 0; x < w; x++) grid[y * w + x] = d[x];
 	}
-	const D = Math.SQRT2;
-	const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : d[y * w + x]);
-	for (let y = 0; y < h; y++) {
-		for (let x = 0; x < w; x++) {
-			const i = y * w + x;
-			if (!d[i]) continue;
-			d[i] = Math.min(d[i], at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + D, at(x + 1, y - 1) + D);
-		}
+	for (let x = 0; x < w; x++) {
+		for (let y = 0; y < h; y++) f[y] = grid[y * w + x];
+		edt1d(f, h, d, v, z);
+		for (let y = 0; y < h; y++) grid[y * w + x] = d[y];
 	}
-	for (let y = h - 1; y >= 0; y--) {
-		for (let x = w - 1; x >= 0; x--) {
-			const i = y * w + x;
-			if (!d[i]) continue;
-			d[i] = Math.min(d[i], at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + D, at(x - 1, y + 1) + D);
-		}
-	}
-	return d;
+	const out = new Float32Array(w * h);
+	for (let i = 0; i < w * h; i++) out[i] = Math.sqrt(grid[i]);
+	return out;
 }
 
 // Signed field in pixels: positive inside the silhouette, negative outside.
 function signedField(mask) {
 	const { m, w, h } = mask;
-	const insideD = chamfer(m, w, h);
-	const outside = new Uint8Array(w * h);
-	for (let i = 0; i < w * h; i++) outside[i] = m[i] ? 0 : 1;
-	const outsideD = chamfer(outside, w, h);
+	// Distance to the boundary = distance to the nearest pixel of the other side.
+	const other = new Uint8Array(w * h);
+	for (let i = 0; i < w * h; i++) other[i] = m[i] ? 0 : 1;
+	const insideD = edt(other, w, h);
+	const outsideD = edt(m, w, h);
 	const f = new Float32Array(w * h);
 	for (let i = 0; i < w * h; i++) {
 		const v = Math.min(m[i] ? insideD[i] : outsideD[i], 4096);
@@ -203,30 +220,53 @@ function signedVolume(pos, tris) {
 	return v / 6;
 }
 
-// Laplacian smoothing over the shared-vertex neighbourhood.
-function relax(pos, tris, rounds, amount) {
+// Taubin λ/μ smoothing: the negative pass cancels the shrinking that plain Laplacian causes,
+// which is what actually removes the voxel stair steps.
+function relax(pos, tris, rounds, lambda = 0.5, mu = -0.53) {
 	const n = pos.length / 3;
 	if (!rounds || n === 0) return pos;
 	const sum = new Float32Array(n * 3);
 	const cnt = new Uint16Array(n);
-	const idx = tris;
+	for (let i = 0; i < tris.length; i += 3) {
+		for (let e = 0; e < 3; e++) {
+			const a = tris[i + e], b = tris[i + (e + 1) % 3];
+			sum[a * 3] += pos[b * 3]; sum[a * 3 + 1] += pos[b * 3 + 1]; sum[a * 3 + 2] += pos[b * 3 + 2];
+			sum[b * 3] += pos[a * 3]; sum[b * 3 + 1] += pos[a * 3 + 1]; sum[b * 3 + 2] += pos[a * 3 + 2];
+			cnt[a]++; cnt[b]++;
+		}
+	}
+	const step = k => {
+		for (let i = 0; i < n; i++) {
+			if (!cnt[i]) continue;
+			pos[i * 3] += (sum[i * 3] / cnt[i] - pos[i * 3]) * k;
+			pos[i * 3 + 1] += (sum[i * 3 + 1] / cnt[i] - pos[i * 3 + 1]) * k;
+			pos[i * 3 + 2] += (sum[i * 3 + 2] / cnt[i] - pos[i * 3 + 2]) * k;
+		}
+	};
 	for (let r = 0; r < rounds; r++) {
+		// Recompute neighbours each round, the positions just moved.
 		sum.fill(0);
 		cnt.fill(0);
-		for (let i = 0; i < idx.length; i += 3) {
+		for (let i = 0; i < tris.length; i += 3) {
 			for (let e = 0; e < 3; e++) {
-				const a = idx[i + e], b = idx[i + (e + 1) % 3];
+				const a = tris[i + e], b = tris[i + (e + 1) % 3];
 				sum[a * 3] += pos[b * 3]; sum[a * 3 + 1] += pos[b * 3 + 1]; sum[a * 3 + 2] += pos[b * 3 + 2];
 				sum[b * 3] += pos[a * 3]; sum[b * 3 + 1] += pos[a * 3 + 1]; sum[b * 3 + 2] += pos[a * 3 + 2];
 				cnt[a]++; cnt[b]++;
 			}
 		}
-		for (let i = 0; i < n; i++) {
-			if (!cnt[i]) continue;
-			pos[i * 3] += (sum[i * 3] / cnt[i] - pos[i * 3]) * amount;
-			pos[i * 3 + 1] += (sum[i * 3 + 1] / cnt[i] - pos[i * 3 + 1]) * amount;
-			pos[i * 3 + 2] += (sum[i * 3 + 2] / cnt[i] - pos[i * 3 + 2]) * amount;
+		step(lambda);
+		sum.fill(0);
+		cnt.fill(0);
+		for (let i = 0; i < tris.length; i += 3) {
+			for (let e = 0; e < 3; e++) {
+				const a = tris[i + e], b = tris[i + (e + 1) % 3];
+				sum[a * 3] += pos[b * 3]; sum[a * 3 + 1] += pos[b * 3 + 1]; sum[a * 3 + 2] += pos[b * 3 + 2];
+				sum[b * 3] += pos[a * 3]; sum[b * 3 + 1] += pos[a * 3 + 1]; sum[b * 3 + 2] += pos[a * 3 + 2];
+				cnt[a]++; cnt[b]++;
+			}
 		}
+		step(mu);
 	}
 	return pos;
 }
@@ -304,7 +344,7 @@ export class ViewHullGeometry extends BufferGeometry {
 			this.userData = { vertices: 0, triangles: 0, empty: true };
 			return;
 		}
-		const pos = relax(verts.slice(), tris, o.smooth, 0.5);
+		const pos = relax(verts.slice(), tris, o.smooth);
 		if (signedVolume(pos, tris) < 0) {
 			for (let i = 0; i < tris.length; i += 3) {
 				const t = tris[i + 1];
